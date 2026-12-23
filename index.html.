@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Гра для котів</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+html,body{width:100%;height:100%;overflow:hidden;overscroll-behavior:none;touch-action:none;background:#f4f4ee}
+:root{--top:calc(var(--tg-safe-area-inset-top,env(safe-area-inset-top,0px)) + var(--tg-content-safe-area-inset-top,0px))}
+#menu{position:fixed;inset:0;display:flex;flex-direction:column;gap:8px;padding:calc(var(--top) + 10px) 10px calc(10px + env(safe-area-inset-bottom,0px))}
+#menu button{flex:1;min-height:0;border:0;border-radius:16px;background:#1f3a5f;color:#fff;font:600 clamp(16px,4.5vmin,30px) system-ui,sans-serif}
+#menu button:active{background:#f0a202}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+#back{position:fixed;z-index:2;top:calc(var(--top) + 10px);left:calc(env(safe-area-inset-left,0px) + 10px);width:52px;height:52px;border:0;border-radius:50%;background:#0008;color:#fff;display:flex;align-items:center;justify-content:center}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div id="menu">
+<button data-m="lizard">🦎 Ящірка</button>
+<button data-m="roach">🪳 Тарган</button>
+<button data-m="ant">🐜 Мураха</button>
+<button data-m="mouse">🐭 Мишка</button>
+<button data-m="fish">🐟 Рибка</button>
+<button data-m="fly">🪰 Муха</button>
+<button data-m="laser">🔴 Лазерна цятка</button>
+</div>
+<canvas id="c" hidden></canvas>
+<button id="back" aria-label="Назад" hidden><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4M11 5l-7 7 7 7"/></svg></button>
+<script>
+const tg=window.Telegram&&Telegram.WebApp,$=id=>document.getElementById(id);
+const menu=$('menu'),cv=$('c'),back=$('back'),x=cv.getContext('2d');
+const R=(a,b)=>a+Math.random()*(b-a),TAU=Math.PI*2;
+let W,H,U,S,mode,o,raf,last,time=0,lock;
+const tgTry=(v,f)=>{try{if(tg&&tg.isVersionAtLeast(v))f()}catch(e){}};
+if(tg){tg.ready();tg.expand()}
+tgTry('7.7',()=>tg.disableVerticalSwipes());
+function resize(){
+  const d=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;U=Math.min(W,H);
+  cv.width=W*d;cv.height=H*d;x.setTransform(d,0,0,d,0,0);S=Math.max(90,Math.min(U*.3,240));
+}
+addEventListener('resize',resize);
+
+/* Поведінка: [швидкість бігу, тривалість бігу, тривалість паузи, різкість повороту] */
+const AI={lizard:[1.35,.12,.55,.15,1.1,2.4],roach:[1.3,.06,.4,.03,.35,3.1],ant:[.32,.15,.7,.05,.35,2.3],
+mouse:[1.05,.15,.7,.2,1.2,2.7],fish:[.3,.4,1.4,0,0,2.2],fly:[1.35,.25,1.1,.3,1.6,3.1],laser:[1.3,.07,.5,.08,.7,3.1]};
+function think(){
+  const [v,a,b,c,d,n]=AI[mode];o.run=!o.run||mode==='fish';
+  if(o.run){o.ta=o.a+R(-n,n);o.v=U*v*R(.5,1.4)*(Math.random()<.18?1.7:1);o.t=R(a,b)}else{o.v=0;o.t=R(c,d)}
+}
+function spawn(px,py){
+  let nx,ny,i=0;
+  do{nx=R(S*.6,W-S*.6);ny=R(S*.8,H-S*.6)}while(px!=null&&Math.hypot(nx-px,ny-py)<U*.45&&++i<20);
+  const a=R(0,TAU);o={x:nx,y:ny,a,ta:a,v:0,sp:0,t:0,ph:0,run:false,flee:0,off:0};
+}
+function update(dt){
+  if(o.off>0){o.off-=dt;return}
+  o.t-=dt;o.flee-=dt;
+  if(o.t<=0)think();
+  // раптові смикання й ривки
+  if(o.flee<=0&&Math.random()<dt*(mode==='fish'?.5:mode==='roach'||mode==='laser'?3:1.8)){
+    o.ta=o.a+R(-2.4,2.4);
+    if(o.run||Math.random()<.35){o.run=true;o.v=U*AI[mode][0]*R(.4,2);o.t=Math.max(o.t,R(.08,.3))}
+  }
+  if(o.run&&(mode==='fly'||mode==='roach'||mode==='fish'))o.ta+=Math.sin(time*(mode==='fish'?1.3:7)+o.t*5)*(mode==='fish'?1:6)*dt;
+  const m=S*.55;
+  if(o.x<m||o.x>W-m||o.y<m||o.y>H-m||(o.x<m+60&&o.y<m+90)){
+    const c=Math.atan2(H/2-o.y,W/2-o.x);
+    if(Math.cos(o.ta-c)<.5)o.ta=c+R(-.7,.7);
+    if(!o.v){o.v=U*.3;o.t=.6;o.run=true}
+  }
+  const d=Math.atan2(Math.sin(o.ta-o.a),Math.cos(o.ta-o.a));
+  o.a+=d*Math.min(1,(o.flee>0?28:mode==='fish'?3.5:18)*dt);
+  o.sp+=(o.v-o.sp)*Math.min(1,(mode==='fish'?6:30)*dt);
+  o.x=Math.max(20,Math.min(W-20,o.x+Math.cos(o.a)*o.sp*dt));
+  o.y=Math.max(20,Math.min(H-20,o.y+Math.sin(o.a)*o.sp*dt));
+  o.ph+=(o.sp/S*(mode==='ant'?24:12)+(mode==='fish'?4:0))*dt;
+}
+
+/* Малювання: істота дивиться вправо */
+function ell(cx,cy,rx,ry,f,r=0){x.fillStyle=f;x.beginPath();x.ellipse(cx,cy,rx,ry,r,0,TAU);x.fill()}
+function path(p,w,c){x.strokeStyle=c;x.lineWidth=w;x.lineCap=x.lineJoin='round';x.beginPath();x.moveTo(p[0],p[1]);for(let i=2;i<p.length;i+=2)x.lineTo(p[i],p[i+1]);x.stroke()}
+function shine(cx,cy,rx,ry,light,dark){
+  const g=x.createRadialGradient(cx+rx*.2,cy-ry*.35,1,cx,cy,Math.max(rx,ry));g.addColorStop(0,light);g.addColorStop(1,dark);ell(cx,cy,rx,ry,g);
+}
+/* гнучке тіло: профіль ширин від носа до хвоста */
+function spine(front,back_,wid,amp,fill){
+  const n=wid.length-1,L=[],Rr=[],mid=[];
+  wid.forEach((w,i)=>{const q=i/n,px=front+(back_-front)*q,py=Math.sin(o.ph+time*2-q*5)*amp*q*q;
+    L.push([px,py-w]);Rr.unshift([px,py+w]);mid.push([px,py])});
+  const p=L.concat(Rr);x.fillStyle=fill;x.beginPath();x.moveTo(...p[0]);
+  for(let i=1;i<p.length;i++){const a=p[i],b=p[(i+1)%p.length];x.quadraticCurveTo(a[0],a[1],(a[0]+b[0])/2,(a[1]+b[1])/2)}
+  x.fill();return mid;
+}
+/* суглобисті лапи */
+function legs(list,w,c,toes){
+  list.forEach(([bx,kx,ky,fx,fy],i)=>{for(const s of[-1,1]){
+    const m=Math.sin(o.ph+i*Math.PI+(s>0?Math.PI:0))*9,X=fx+m,Y=s*fy;
+    path([bx,s*5,kx+m*.4,s*ky],w,c);path([kx+m*.4,s*ky,X,Y],w*.65,c);
+    if(toes)for(const t of[-.7,0,.7])path([X,Y,X+Math.cos(t)*8,Y+Math.sin(t)*8+s*2],w*.3,c);
+    else path([X,Y,X+6,Y+s*3],w*.4,c);
+  }});
+}
+function feelers(sx,len,spread,w,c){
+  for(const s of[-1,1]){const k=Math.sin(time*11+s*2)*8;x.strokeStyle=c;x.lineWidth=w;x.beginPath();x.moveTo(sx,s*3);
+    x.quadraticCurveTo(sx+len*.6,s*spread*.4+k,sx+len,s*spread+k);x.stroke()}
+}
+function eyes(cx,dy,r){for(const s of[-1,1]){ell(cx,s*dy,r,r,'#050505');ell(cx+r*.3,s*dy-r*.3,r*.35,r*.35,'#fff')}}
+
+const DRAW={
+lizard(){
+  legs([[18,12,27,32,31],[-18,-30,27,-20,37]],7,'#426b22',true);
+  const m=spine(56,-96,[2,9,12,9,13,15,14,10,7,5,4,3,2,1,.3],20,'#5f8f2c');
+  for(let i=2;i<11;i++){const[a,b]=m[i];ell(a,b,3.5,2.5,'#2f4a14');ell(a+4,b-7,1.8,1.8,'#b9d36a');ell(a-3,b+7,1.8,1.8,'#b9d36a')}
+  eyes(43,7,3.5);
+},
+roach(){
+  feelers(40,55,45,1,'#3a1503');
+  legs([[18,30,24,42,36],[3,0,30,-8,42],[-12,-26,27,-48,40]],4,'#4a1d05');
+  for(const s of[-1,1])path([-36,s*8,-52,s*16],2,'#3a1503');
+  shine(-9,0,34,19,'#b4641f','#3b1503');
+  path([14,0,-40,0],1,'#2a0e02');ell(-6,-8,22,3,'#ffd59a55',.05);
+  shine(24,0,13,17,'#96501c','#2b0f02');shine(39,0,8,9,'#5a2a0b','#1a0900');
+},
+ant(){
+  for(const s of[-1,1]){const k=Math.sin(time*10+s)*6;path([38,s*5,52,s*22+k,70,s*14+k],2.2,'#1a0f0b')}
+  legs([[10,22,23,34,34],[1,-2,29,-4,40],[-7,-24,27,-42,37]],3.5,'#21130d');
+  shine(-31,0,23,17,'#77503f','#100806');ell(-7,0,4,4,'#1a0f0b');shine(5,0,13,7,'#6b4434','#140a07');shine(32,0,15,14,'#77503f','#100806');
+  for(const s of[-1,1])path([44,s*6,53,s*3],3,'#1a0f0b');
+  eyes(34,10,3);
+},
+mouse(){
+  const sway=k=>Math.sin(o.ph*.7+time*3-k)*k*6;
+  for(let i=0;i<14;i++)path([-36-i*5,sway(i/4),-41-i*5,sway((i+1)/4)],5-i*.3,'#c98e88');
+  legs([[18,24,19,31,22],[-18,-26,23,-18,29]],6,'#d8a09a',true);
+  spine(56,-42,[1,7,12,13,19,23,24,20,8],3,'#77706a');
+  shine(-10,0,28,19,'#a39a91','#77706a00');
+  for(let i=0;i<30;i++){const a=i*2.4,r=Math.sqrt(i/30);path([-8+Math.cos(a)*r*28,Math.sin(a)*r*18,-13+Math.cos(a)*r*28,Math.sin(a)*r*19],.8,'#4f4943')}
+  for(const s of[-1,1]){ell(25,s*16,10,11,'#6d655f');ell(26,s*16,6,7,'#e0a8a4');
+    for(let i=0;i<3;i++)path([49,s*3,55+i*3,s*(24-i*5)+Math.sin(time*14)],.7,'#333')}
+  ell(55,0,3.5,3,'#d7807e');eyes(42,7,3.5);
+},
+fish(){
+  const w=Math.sin(o.ph+time*2-5)*14;
+  x.fillStyle='#f4791fcc';x.beginPath();x.moveTo(-34,w);
+  x.quadraticCurveTo(-55,w-6,-74,w*1.5-27);x.quadraticCurveTo(-58,w*1.4,-74,w*1.5+27);x.quadraticCurveTo(-55,w+6,-34,w);x.fill();
+  for(const s of[-1,1])ell(8,s*(20+Math.sin(time*7)*3),17,7,'#ff962fb0',s*(-.7+Math.sin(time*7)*.2));
+  const m=spine(50,-42,[4,14,19,20,17,13,8,4],14,'#ea6510');
+  shine(14,0,30,13,'#ffc55c','#ea651000');
+  for(let i=2;i<6;i++){const[a,b]=m[i];for(const d of[-9,0,9]){x.strokeStyle='#ffe0a077';x.lineWidth=1.2;x.beginPath();x.arc(a,b+d,6,1.9,4.4);x.stroke()}}
+  eyes(36,11,4.5);
+},
+fly(){
+  legs([[16,27,20,38,26],[4,2,27,-2,36],[-8,-20,23,-34,32]],3,'#161616');
+  shine(-19,0,22,16,'#5f8a7e','#0b1210');for(const a of[-25,-16,-7])path([a,-13,a,13],1,'#0006');
+  shine(8,0,16,14,'#6a6a6a','#111');shine(29,0,11,12,'#555','#0d0d0d');
+  for(const s of[-1,1]){shine(33,s*9,7,8,'#d8452e','#4a0d05');
+    x.save();x.translate(10,s*7);x.rotate(s*-(o.run?1.2+Math.sin(time*95)*.5:.35));
+    ell(-28,0,32,11,'#b4cbd877');path([0,0,-55,0],.7,'#3456');path([-8,0,-44,s*6],.7,'#3456');x.restore()}
+}};
+
+function render(){
+  x.fillStyle=mode==='fish'?'#c4ebf1':'#f4f4ee';x.fillRect(0,0,W,H);
+  if(mode==='fish'){x.strokeStyle='#ffffffaa';x.lineWidth=3;
+    for(let y=20;y<H+40;y+=60){x.beginPath();for(let i=0;i<=W+30;i+=30)x.lineTo(i,y+Math.sin(i*.018+time*1.3+y)*10+Math.sin(i*.04-time)*5);x.stroke()}}
+  if(o.off>0)return;
+  if(mode==='laser'){
+    const r=Math.max(12,U*.035),g=x.createRadialGradient(o.x,o.y,0,o.x,o.y,r*3.5);
+    g.addColorStop(0,'#fff');g.addColorStop(.14,'#ff1515');g.addColorStop(.35,'#f00a');g.addColorStop(1,'#f000');
+    ell(o.x,o.y,r*3.5+Math.sin(time*25)*2,r*3.5+Math.sin(time*25)*2,g);return;
+  }
+  const k=S/130*(mode==='ant'||mode==='fly'?.85:1),up=mode==='fly'&&o.run?1:0;
+  x.save();x.translate(o.x+5+up*30,o.y+9+up*45);x.rotate(o.a);ell(0,0,46*k,16*k,'#0000001c');x.restore();
+  x.save();x.translate(o.x,o.y);x.rotate(o.a);x.scale(k*(1+up*.2),k*(1+up*.2));DRAW[mode]();x.restore();
+}
+function loop(t){const dt=Math.max(0,Math.min((t-last)/1000,.05));last=t;time+=dt;update(dt);render();raf=requestAnimationFrame(loop)}
+
+cv.addEventListener('pointerdown',e=>{
+  e.preventDefault();
+  if(o.off>0||Math.hypot(e.clientX-o.x,e.clientY-o.y)>S*.7)return;
+  if(Math.random()<.35){spawn(e.clientX,e.clientY);o.off=R(.5,1.2)}
+  else{o.a=o.ta=Math.atan2(o.y-e.clientY,o.x-e.clientX)+R(-.5,.5);o.v=o.sp=U*1.6;o.run=true;o.flee=o.t=.5}
+});
+for(const n of['touchmove','gesturestart','contextmenu','dblclick'])document.addEventListener(n,e=>e.preventDefault(),{passive:false});
+
+async function wake(){try{lock=await navigator.wakeLock.request('screen')}catch(e){}}
+function show(game){menu.hidden=game;cv.hidden=back.hidden=!game;tgTry('6.1',()=>game?tg.BackButton.show():tg.BackButton.hide())}
+function start(m){
+  mode=m;show(true);resize();spawn();last=performance.now();
+  cancelAnimationFrame(raf);raf=requestAnimationFrame(loop);
+  tgTry('8.0',()=>tg.requestFullscreen());wake();
+}
+function stop(){
+  mode=null;cancelAnimationFrame(raf);show(false);
+  tgTry('8.0',()=>tg.exitFullscreen());
+  if(lock){lock.release().catch(()=>{});lock=null}
+}
+menu.addEventListener('click',e=>{const b=e.target.closest('button');if(b)start(b.dataset.m)});
+back.addEventListener('click',stop);
+tgTry('6.1',()=>tg.BackButton.onClick(stop));
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&mode)wake()});
+</script>
+</body>
+</html>
